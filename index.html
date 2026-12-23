@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>期货手续费计算器 · Futures Fees</title>
+<style>
+*{box-sizing:border-box}body{background:#f3f5f1;color:#183733;font:16px/1.6 system-ui;margin:0}main{max-width:880px;margin:6vh auto;padding:0 20px}h1{font-size:clamp(25px,5vw,36px);margin:4px 0}small,p{color:#526761}header,section,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}button{background:white;border:1px solid #bfd0c8;border-radius:24px;padding:9px 16px;color:inherit;font:inherit;cursor:pointer}article{background:white;border-radius:20px;padding:clamp(14px,4vw,32px)}section{padding-bottom:20px}label{flex:1;min-width:120px;font-size:14px}input{display:block;width:100%;padding:10px;border:1px solid #bccdc5;border-radius:8px;color:inherit;font:17px system-ui;margin-top:5px}input:focus{outline:2px solid #2c8878}.row{display:grid;grid-template-columns:1fr 2fr 2fr;align-items:center;gap:10px;border-top:1px solid #e3ebe7;padding:10px 0}.row label{min-width:0}footer{background:#103f39;color:white;padding:22px;border-radius:14px;margin-top:14px}strong{font-size:28px;color:#bdedc5;overflow-wrap:anywhere}#detail{width:100%;overflow-wrap:anywhere}p{font-size:14px}
+</style>
+<main>
+<form id="fees" autocomplete="off">
+<header><div><small>FUTURES FEES &nbsp; / &nbsp; CNY</small><h1>期货手续费计算器</h1></div><button type="reset">恢复示例</button></header>
+<p>初始数据为虚构示例。请按实际费表填入含期货公司加收的总费率，未收取的项目填 0。</p>
+<article>
+<section>
+<label>开仓价<input name="entry" value="3500"></label>
+<label>平仓价<input name="exit" value="3520"></label>
+<label>合约乘数<input name="multiplier" value="10"></label>
+</section>
+<section>
+<label>平今手数<input name="today" value="2"></label>
+<label>平昨手数<input name="prior" value="1"></label>
+</section>
+<div id="rates"></div>
+<footer aria-live="polite"><span>开平合计（元）</span><strong id="total"></strong><div id="detail"></div></footer>
+</article>
+</form>
+<p>每项费用 = 手数 ×（元/手 + 成交价 × 合约乘数 × 万分值 ÷ 10000）。例如万分之 1 填 1。两项同时填写会相加。</p>
+<p>按全部已平仓手数回算开仓费用，假设开仓价和开仓费率相同，平仓价也相同。各类费用分别四舍五入到分后相加。分笔舍入、最低收费和特殊优惠可能造成差异，以结算单为准。</p>
+</main>
+<script id="engine">
+function calculate(data) {
+  // Six decimal places per input. Keep a common denominator until rounding.
+  const scale = 1000000n
+  const denominator = scale ** 3n * 10000n
+  function decimal(key) {
+    const raw = String(data[key]).trim()
+    if (!/^\d{1,12}(\.\d{1,6})?$/.test(raw)) throw Error('请输入非负数，整数最多 12 位，小数最多 6 位。')
+    const [whole, fraction = ''] = raw.split('.')
+    return BigInt(whole) * scale + BigInt(fraction.padEnd(6,'0'))
+  }
+  function lots(key) {
+    const value = decimal(key)
+    if (value % scale) throw Error('手数须为整数。')
+    return value / scale
+  }
+  const today = lots('today'), prior = lots('prior')
+  const entry = decimal('entry'), exit = decimal('exit'), multiplier = decimal('multiplier')
+  if (!entry || !exit || !multiplier || !(today + prior)) throw Error('价格、乘数和总手数须大于 0。')
+  function fee(key, price, quantity) {
+    const fixed = decimal(key+'Fixed') * (denominator / scale)
+    const variable = price * multiplier * decimal(key+'Rate')
+    return ((fixed + variable) * quantity * 100n + denominator / 2n) / denominator
+  }
+  const open = fee('open', entry, today + prior)
+  const same = fee('same', exit, today)
+  const overnight = fee('overnight', exit, prior)
+  return {open, same, overnight, total: open + same + overnight}
+}
+function money(cents) {
+  return (cents / 100n) + '.' + String(cents % 100n).padStart(2,'0')
+}
+</script>
+<script>
+const form = document.querySelector('#fees')
+const total = document.querySelector('#total'), detail = document.querySelector('#detail')
+for (const [key,title,rate] of [['open','开仓',1],['same','平今',2],['overnight','平昨',1]]) {
+  document.querySelector('#rates').insertAdjacentHTML('beforeend',`
+    <div class="row"><b>${title}</b>
+    <label>元 / 手<input aria-label="${title}元每手" name="${key}Fixed" value="0"></label>
+    <label>万分之<input aria-label="${title}万分之" name="${key}Rate" value="${rate}"></label></div>`)
+}
+for (const input of form.querySelectorAll('input')) input.inputMode = 'decimal'
+function render() {
+  try {
+    const fees = calculate(Object.fromEntries(new FormData(form)))
+    total.textContent = money(fees.total)
+    detail.textContent = '开仓 ' + money(fees.open) + '　平今 ' + money(fees.same) + '　平昨 ' + money(fees.overnight)
+  } catch (error) {
+    total.textContent = '—'
+    detail.textContent = error.message
+  }
+}
+form.oninput = render
+form.onreset = () => setTimeout(render,0)
+form.onsubmit = event => event.preventDefault()
+render()
+</script>
+</html>
